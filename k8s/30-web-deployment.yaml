@@ -1,0 +1,93 @@
+# =============================================================================
+# 30-web-deployment.yaml - Application web TaskBoard (Node.js)
+# Auteur : Rayan
+#
+# L'application web est un composant SANS ETAT : toutes les donnees sont dans
+# la base PostgreSQL. Ses Pods sont donc interchangeables -> on utilise un
+# Deployment (et jamais un Pod "nu", qui ne serait pas recree s'il meurt).
+#
+# Exigences couvertes :
+#   K8S-1 : namespace taskboard + labels app: taskboard / tier: web
+#   K8S-2 : Deployment avec 2 replicas
+#   K8S-3 : variables d'environnement issues de la ConfigMap web-config
+#           et du Secret db-credentials
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+
+# --- Identite de l'objet (K8S-1) ---------------------------------------------
+metadata:
+  name: web
+  namespace: taskboard
+  labels:
+    app: taskboard
+    tier: web
+
+spec:
+  # --- Nombre de Pods (K8S-2) ------------------------------------------------
+  # 2 replicas : si un Pod tombe, l'autre continue de repondre (scenario T5).
+  replicas: 2
+
+  # --- Selection des Pods geres par ce Deployment -----------------------------
+  # Doit correspondre exactement aux labels du template ci-dessous.
+  selector:
+    matchLabels:
+      app: taskboard
+      tier: web
+
+  # --- Strategie de mise a jour (scenario T9) ---------------------------------
+  # RollingUpdate : les Pods sont remplaces un par un.
+  #   maxSurge: 1        -> on cree 1 nouveau Pod en plus avant d'en retirer un
+  #   maxUnavailable: 0  -> on ne descend jamais sous 2 Pods disponibles
+  # => mise a jour 1.0.0 -> 1.1.0 sans interruption, et "kubectl rollout undo"
+  #    possible grace a l'historique des ReplicaSets.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  # --- Modele des Pods crees par le Deployment -------------------------------
+  template:
+    metadata:
+      # Ces labels sont utilises par le selector ci-dessus et par le
+      # Service web (31-web-service.yaml, selecteur tier: web).
+      labels:
+        app: taskboard
+        tier: web
+    spec:
+      containers:
+        - name: web
+          # --- Image ----------------------------------------------------------
+          # Image versionnee (jamais "latest"), construite en local puis
+          # chargee dans minikube :
+          #   docker build -t taskboard-web:1.0.0 ./app
+          #   minikube image load taskboard-web:1.0.0
+          # IfNotPresent : Kubernetes utilise l'image deja presente dans le
+          # noeud au lieu d'essayer de la telecharger sur un registre.
+          image: taskboard-web:1.0.0
+          imagePullPolicy: IfNotPresent
+
+          # --- Port ecoute par l'application (APP_PORT = 3000) ---------------
+          ports:
+            - name: http
+              containerPort: 3000
+
+          # --- Configuration non sensible (K8S-3) -----------------------------
+          # Toutes les cles de la ConfigMap web-config deviennent des variables
+          # d'environnement : APP_PORT, DB_HOST (= "db", nom du Service
+          # ClusterIP de la base, resolu par le DNS interne), DB_PORT,
+          # DB_NAME, DB_USER.
+          envFrom:
+            - configMapRef:
+                name: web-config
+
+          # --- Donnee sensible (K8S-3, SEC-1) ---------------------------------
+          # Le mot de passe vient UNIQUEMENT du Secret db-credentials : il
+          # n'apparait jamais dans ce fichier ni dans l'image Docker.
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: DB_PASSWORD
