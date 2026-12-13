@@ -1,0 +1,43 @@
+# =============================================================================
+# 31-web-service.yaml - Exposition de l'application web TaskBoard
+# Auteur : Rayan
+#
+# Exigence couverte : K8S-6 (application exposee par un Service NodePort).
+#
+# Un Service donne un point d'entree STABLE vers les Pods web, dont les IP
+# changent a chaque recreation. Il repartit les requetes entre les 2 replicas.
+# Type NodePort : le Service est joignable depuis le poste hote sur
+#   http://<IP du noeud minikube>:30080
+# (ou simplement : minikube service web -n taskboard)
+# =============================================================================
+apiVersion: v1
+kind: Service
+
+# --- Identite de l'objet (K8S-1) ---------------------------------------------
+metadata:
+  name: web
+  namespace: taskboard
+  labels:
+    app: taskboard
+    tier: web
+
+spec:
+  # --- Type d'exposition -----------------------------------------------------
+  # NodePort : ouvre un port fixe sur le noeud du cluster, accessible depuis
+  # l'exterieur. (En cloud on utiliserait plutot LoadBalancer ou un Ingress.)
+  type: NodePort
+
+  # --- Pods cibles -----------------------------------------------------------
+  # Le trafic est envoye a tous les Pods portant le label tier: web, c'est-a-
+  # dire ceux du Deployment web (30-web-deployment.yaml). Seuls les Pods
+  # "Ready" (readinessProbe OK) recoivent du trafic.
+  selector:
+    tier: web
+
+  # --- Ports -----------------------------------------------------------------
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80          # port du Service a l'interieur du cluster (web:80)
+      targetPort: 3000  # port ecoute par le conteneur Node.js (APP_PORT)
+      nodePort: 30080   # port ouvert sur le noeud (plage 30000-32767)
