@@ -1,0 +1,22 @@
+# ConfigMap "web-config" : configuration NON sensible partagée par l'application web
+# (variables d'environnement APP-3) et par la base de données (DB-3).
+# Le mot de passe n'est volontairement PAS ici : il est dans le Secret "db-credentials".
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-config
+  namespace: taskboard
+  labels:
+    app: taskboard
+    tier: web
+data:
+  # Port d'écoute de l'application Node.js
+  APP_PORT: "3000"
+  # Nom du Service ClusterIP de la base (résolu par le DNS interne de Kubernetes)
+  DB_HOST: "db"
+  # Port standard de PostgreSQL
+  DB_PORT: "5432"
+  # Nom de la base de données (utilisé aussi comme POSTGRES_DB par le StatefulSet)
+  DB_NAME: "taskboard"
+  # Utilisateur de la base (utilisé aussi comme POSTGRES_USER par le StatefulSet)
+  DB_USER: "taskboard"
