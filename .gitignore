@@ -1,0 +1,4 @@
+﻿node_modules/
+.env
+*.log
+k8s/secret.yaml
