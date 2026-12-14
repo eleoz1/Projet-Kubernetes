@@ -4,7 +4,7 @@
 // APP-3) ; 3000 n'est qu'une valeur de repli.
 
 const express = require("express");
-const { pool } = require("./db");
+const { pool, ping } = require("./db");
 
 const APP_PORT = process.env.APP_PORT || 3000;
 
@@ -16,6 +16,22 @@ app.use(express.json());
 // le conteneur de l'app ne doit pas être redémarré en boucle pour autant.
 app.get("/healthz", (req, res) => {
   res.status(200).json({ status: "ok" });
+});
+
+// Exigence APP-5 : sonde de disponibilité (readinessProbe Kubernetes).
+// Contrairement à /healthz (livenessProbe, qui ne touche jamais la base),
+// /readyz vérifie que PostgreSQL répond (SELECT 1 via ping()).
+// Si la base est injoignable, on renvoie 503 : Kubernetes retire alors le Pod
+// des endpoints du Service (il ne reçoit plus de trafic) SANS le redémarrer,
+// puisque /healthz continue de répondre 200. Dès que la base revient, le Pod
+// redevient "ready" et réintègre le Service (scénario T6).
+app.get("/readyz", async (req, res) => {
+  try {
+    await ping();
+    res.status(200).json({ status: "ready" });
+  } catch (err) {
+    res.status(503).json({ status: "not ready" });
+  }
 });
 
 // Liste toutes les tâches, les plus récentes en premier.
