@@ -149,3 +149,22 @@ spec:
             limits:
               cpu: "300m"
               memory: "256Mi"
+
+          # --- Securite du conteneur : securityContext (SEC-2) ----------------
+          # Limite ce qu'un attaquant pourrait faire s'il prenait le controle
+          # de l'application.
+          securityContext:
+            # Refuse de demarrer le conteneur s'il devait tourner en root.
+            runAsNonRoot: true
+            # UID numerique de l'utilisateur "node" de l'image (uid 1000).
+            # Necessaire : l'image declare "USER node" (un nom), que le kubelet
+            # ne peut pas verifier ; avec un UID explicite, runAsNonRoot
+            # est verifiable et le Pod demarre.
+            runAsUser: 1000
+            # Interdit a un process de gagner plus de droits que son parent
+            # (bloque sudo, binaires setuid, etc.).
+            allowPrivilegeEscalation: false
+            # Retire toutes les capacites Linux (CAP_NET_RAW, CAP_CHOWN...) :
+            # une API web sur le port 3000 (> 1024) n'en a besoin d'aucune.
+            capabilities:
+              drop: ["ALL"]
