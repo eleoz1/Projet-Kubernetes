@@ -3,6 +3,7 @@
 // Le port d'écoute vient de la variable d'environnement APP_PORT (exigence
 // APP-3) ; 3000 n'est qu'une valeur de repli.
 
+const os = require("os");
 const express = require("express");
 const { pool, ping } = require("./db");
 
@@ -141,6 +142,125 @@ app.delete("/api/tasks/:id", async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// Échappe les caractères spéciaux HTML : tout texte venant de la base (ou de
+// l'environnement) passe par ici avant d'être inséré dans la page, pour qu'un
+// titre comme "<script>..." s'affiche tel quel au lieu d'être exécuté (XSS).
+function escapeHtml(texte) {
+  return String(texte)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Bonus APP-6 : nom du Pod qui a servi la requête. Dans Kubernetes, la
+// variable HOSTNAME vaut le nom du Pod ; os.hostname() sert de secours.
+// Avec plusieurs réplicas, on voit ce nom changer en rechargeant la page.
+const NOM_POD = process.env.HOSTNAME || os.hostname();
+
+// Page d'accueil HTML : formulaire d'ajout + liste des tâches.
+// Les boutons appellent l'API en fetch, puis rechargent la page.
+app.get("/", async (req, res) => {
+  let taches;
+  try {
+    const result = await pool.query(
+      "SELECT id, titre, terminee, date_creation FROM tasks ORDER BY id DESC"
+    );
+    taches = result.rows;
+  } catch (err) {
+    console.error("Page d'accueil : base injoignable :", err.message);
+    return res
+      .status(500)
+      .send(
+        "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\">" +
+          "<title>TaskBoard - erreur</title></head><body>" +
+          "<h1>TaskBoard</h1><p>Erreur 500 : la base de données est injoignable. " +
+          "Réessayez dans quelques instants.</p>" +
+          `<p><small>Pod : ${escapeHtml(NOM_POD)}</small></p></body></html>`
+      );
+  }
+
+  const lignes = taches
+    .map((t) => {
+      const date = new Date(t.date_creation).toLocaleString("fr-FR", {
+        timeZone: "Europe/Paris",
+      });
+      return `
+      <li class="${t.terminee ? "terminee" : ""}">
+        <span class="titre">${escapeHtml(t.titre)}</span>
+        <small>${escapeHtml(date)}</small>
+        <button data-action="basculer" data-id="${t.id}" data-terminee="${t.terminee}">
+          ${t.terminee ? "Rouvrir" : "Terminer"}
+        </button>
+        <button data-action="supprimer" data-id="${t.id}">Supprimer</button>
+      </li>`;
+    })
+    .join("");
+
+  res.send(`<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaskBoard</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+    .pod { color: #555; }
+    form { display: flex; gap: .5rem; margin: 1rem 0; }
+    form input { flex: 1; padding: .4rem; }
+    ul { list-style: none; padding: 0; }
+    li { display: flex; align-items: center; gap: .5rem; padding: .4rem 0; border-bottom: 1px solid #ddd; }
+    li .titre { flex: 1; }
+    li small { color: #777; }
+    li.terminee .titre { text-decoration: line-through; color: #888; }
+  </style>
+</head>
+<body>
+  <h1>TaskBoard</h1>
+  <p class="pod">Servi par le Pod : <strong>${escapeHtml(NOM_POD)}</strong></p>
+
+  <form id="ajout">
+    <input name="titre" placeholder="Nouvelle tâche" required maxlength="200">
+    <button type="submit">Ajouter</button>
+  </form>
+
+  <ul>${lignes || "<li>Aucune tâche pour le moment.</li>"}</ul>
+
+  <script>
+    // Appelle l'API puis recharge la page ; affiche l'erreur éventuelle.
+    async function appeler(methode, url, corps) {
+      const options = { method: methode, headers: { "Content-Type": "application/json" } };
+      if (corps) options.body = JSON.stringify(corps);
+      const rep = await fetch(url, options);
+      if (!rep.ok) {
+        const data = await rep.json().catch(() => ({}));
+        alert("Erreur " + rep.status + " : " + (data.error || "requête refusée"));
+        return;
+      }
+      location.reload();
+    }
+
+    document.getElementById("ajout").addEventListener("submit", (e) => {
+      e.preventDefault();
+      appeler("POST", "/api/tasks", { titre: e.target.titre.value });
+    });
+
+    document.querySelectorAll("button[data-action]").forEach((bouton) => {
+      bouton.addEventListener("click", () => {
+        const url = "/api/tasks/" + bouton.dataset.id;
+        if (bouton.dataset.action === "basculer") {
+          appeler("PUT", url, { terminee: bouton.dataset.terminee !== "true" });
+        } else if (confirm("Supprimer cette tâche ?")) {
+          appeler("DELETE", url);
+        }
+      });
+    });
+  </script>
+</body>
+</html>`);
 });
 
 app.listen(APP_PORT, () => {
