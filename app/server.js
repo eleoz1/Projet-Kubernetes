@@ -263,6 +263,41 @@ app.get("/", async (req, res) => {
 </html>`);
 });
 
-app.listen(APP_PORT, () => {
+const server = app.listen(APP_PORT, () => {
   console.log(`TaskBoard à l'écoute sur le port ${APP_PORT}`);
 });
+
+// Arrêt propre. Avant de supprimer un Pod (mise à jour progressive, scale down,
+// suppression : scénarios T5 et T9), Kubernetes envoie SIGTERM au conteneur.
+// On arrête alors d'accepter de nouvelles connexions, on laisse finir les
+// requêtes en cours (server.close), puis on ferme le pool PostgreSQL.
+// SIGINT correspond au Ctrl+C en local.
+let arretEnCours = false;
+
+function arreter(signal) {
+  if (arretEnCours) return; // évite un double arrêt (SIGTERM puis SIGINT...)
+  arretEnCours = true;
+  console.log(`${signal} reçu : arrêt propre en cours...`);
+
+  // Filet de sécurité : si l'arrêt bloque (connexion qui ne se ferme pas),
+  // on force la sortie après 10 s. unref() : ce minuteur n'empêche pas à lui
+  // seul le process de se terminer.
+  setTimeout(() => {
+    console.error("Arrêt propre trop long : sortie forcée.");
+    process.exit(1);
+  }, 10000).unref();
+
+  server.close(async () => {
+    try {
+      await pool.end();
+      console.log("Serveur HTTP et connexions PostgreSQL fermés. Au revoir.");
+      process.exit(0);
+    } catch (err) {
+      console.error("Erreur à la fermeture du pool :", err.message);
+      process.exit(1);
+    }
+  });
+}
+
+process.on("SIGTERM", () => arreter("SIGTERM"));
+process.on("SIGINT", () => arreter("SIGINT"));
