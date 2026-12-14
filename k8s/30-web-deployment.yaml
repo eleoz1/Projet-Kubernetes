@@ -91,3 +91,35 @@ spec:
                 secretKeyRef:
                   name: db-credentials
                   key: DB_PASSWORD
+
+          # --- Sonde de vivacite : livenessProbe (K8S-4) ----------------------
+          # Question posee : "le processus Node.js repond-il ?"
+          # /healthz renvoie 200 sans interroger la base. Si la sonde echoue
+          # 3 fois de suite, Kubernetes REDEMARRE le conteneur.
+          # Elle ne depend PAS de la base : si la base est coupee (scenario
+          # T6), les Pods web ne doivent pas redemarrer en boucle.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10  # laisse le temps a Node.js de demarrer
+            periodSeconds: 10        # une verification toutes les 10 s
+            timeoutSeconds: 2        # reponse attendue en moins de 2 s
+            failureThreshold: 3      # redemarrage apres ~30 s d'echecs
+
+          # --- Sonde de disponibilite : readinessProbe (K8S-4) ----------------
+          # Question posee : "le Pod peut-il servir des requetes ?"
+          # /readyz renvoie 200 si la base repond, 503 sinon. En cas d'echec,
+          # le Pod passe "non pret" (0/1) et est RETIRE du Service web, mais
+          # il n'est PAS redemarre. Il redevient pret des que la base revient
+          # (scenario T6). Elle sert aussi au rolling update (T9) : un nouveau
+          # Pod ne recoit du trafic qu'une fois pret.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5   # premiere verification apres 5 s
+            periodSeconds: 5         # verification frequente : retour rapide
+            timeoutSeconds: 2
+            failureThreshold: 3      # retire du Service apres ~15 s d'echecs
+            successThreshold: 1      # remis dans le Service des 1 succes
