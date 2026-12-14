@@ -123,3 +123,29 @@ spec:
             timeoutSeconds: 2
             failureThreshold: 3      # retire du Service apres ~15 s d'echecs
             successThreshold: 1      # remis dans le Service des 1 succes
+
+          # --- Ressources CPU et memoire (K8S-5) ------------------------------
+          # requests = ce que le scheduler RESERVE sur le noeud pour placer le
+          #            Pod (garanti au conteneur).
+          # limits   = PLAFOND : au-dela de la limite CPU le conteneur est
+          #            ralenti (throttling) ; au-dela de la limite memoire il
+          #            est tue (OOMKilled) puis redemarre.
+          # Justification des valeurs :
+          #   - cpu 100m (0,1 coeur) : une API Express de gestion de taches
+          #     consomme tres peu au repos ; 2 replicas = 200m, ce qui tient
+          #     largement sur un noeud minikube (2 CPU par defaut).
+          #   - cpu 300m : marge x3 pour absorber les pics (demarrage de Node,
+          #     rafale de requetes) sans monopoliser le noeud.
+          #   - memoire 128Mi : un process Node.js + Express + client pg
+          #     occupe environ 50 a 80 Mi ; 128Mi laisse de la marge.
+          #   - memoire 256Mi : double de la request, protege le noeud en cas
+          #     de fuite memoire sans tuer le Pod lors d'un pic normal.
+          #   - La request CPU sert aussi de reference a l'HPA (K8S-9) :
+          #     70 % de 100m = mise a l'echelle au-dela de 70m en moyenne.
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "300m"
+              memory: "256Mi"
