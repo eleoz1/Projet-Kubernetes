@@ -9,6 +9,14 @@ const { pool, ping } = require("./db");
 
 const APP_PORT = process.env.APP_PORT || 3000;
 
+// Texte lisible d'une erreur. Certaines erreurs de connexion n'ont pas de
+// message : avec DB_HOST=localhost, Node essaie IPv6 puis IPv4 et renvoie une
+// AggregateError au message vide ; on se rabat alors sur son code
+// (ex. ECONNREFUSED).
+function messageErreur(err) {
+  return err.message || err.code || "erreur inconnue";
+}
+
 const app = express();
 app.use(express.json());
 
@@ -43,7 +51,7 @@ app.get("/api/tasks", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: messageErreur(err) });
   }
 });
 
@@ -63,7 +71,7 @@ app.post("/api/tasks", async (req, res) => {
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: messageErreur(err) });
   }
 });
 
@@ -122,7 +130,7 @@ app.put("/api/tasks/:id", async (req, res) => {
     }
     res.json(result.rows[0]);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: messageErreur(err) });
   }
 });
 
@@ -140,7 +148,7 @@ app.delete("/api/tasks/:id", async (req, res) => {
     }
     res.status(204).end();
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: messageErreur(err) });
   }
 });
 
@@ -171,7 +179,7 @@ app.get("/", async (req, res) => {
     );
     taches = result.rows;
   } catch (err) {
-    console.error("Page d'accueil : base injoignable :", err.message);
+    console.error("Page d'accueil : base injoignable :", messageErreur(err));
     return res
       .status(500)
       .send(
@@ -261,6 +269,20 @@ app.get("/", async (req, res) => {
   </script>
 </body>
 </html>`);
+});
+
+// Gestionnaire d'erreurs Express (doit être déclaré après les routes).
+// Sans lui, un body JSON mal formé renvoie la page d'erreur par défaut
+// d'Express, avec la pile d'appels et les chemins des fichiers du serveur.
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "body JSON invalide" });
+  }
+  const status = err.status || 500;
+  if (status >= 500) console.error("Erreur non gérée :", err.message);
+  // Erreurs 4xx (ex. body trop gros) : message utile ; 5xx : message générique.
+  res.status(status).json({ error: status < 500 ? err.message : "erreur interne du serveur" });
 });
 
 const server = app.listen(APP_PORT, () => {
