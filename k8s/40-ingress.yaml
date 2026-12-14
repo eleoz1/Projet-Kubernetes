@@ -1,0 +1,78 @@
+# =============================================================================
+# 40-ingress.yaml - Exposition par nom d'hote : http://taskboard.local
+# Auteur : Rayan
+#
+# Exigence bonus couverte : K8S-8 (Ingress NGINX avec nom d'hote, variante
+# HTTPS avec certificat auto-signe stocke dans un Secret TLS).
+#
+# L'Ingress est un routeur HTTP (couche 7) : il recoit les requetes sur les
+# ports 80/443 du cluster et les envoie au bon Service selon le nom d'hote.
+# Il complete le Service NodePort (31-web-service.yaml), il ne le remplace pas.
+#
+# --- Prerequis (a faire une seule fois) --------------------------------------
+# 1) Activer le controleur Ingress NGINX de minikube :
+#      minikube addons enable ingress
+#      kubectl get pods -n ingress-nginx      # attendre "Running"
+#
+# 2) Faire pointer taskboard.local vers le cluster dans le fichier hosts :
+#      - Windows : C:\Windows\System32\drivers\etc\hosts (editeur en admin)
+#      - Linux/macOS : /etc/hosts (sudo)
+#    Ajouter la ligne :
+#      <IP donnee par "minikube ip">   taskboard.local
+#    Avec le driver Docker sous Windows/macOS, l'IP du noeud n'est pas
+#    joignable : lancer "minikube tunnel" (laisser la fenetre ouverte) et
+#    utiliser 127.0.0.1 dans le fichier hosts.
+#
+# 3) Tester : http://taskboard.local
+#
+# --- Variante HTTPS (certificat auto-signe) -----------------------------------
+# a) Generer le certificat (la cle privee ne doit JAMAIS etre commitee) :
+#      openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+#        -keyout taskboard.key -out taskboard.crt \
+#        -subj "/CN=taskboard.local" \
+#        -addext "subjectAltName=DNS:taskboard.local"
+# b) Le stocker dans un Secret TLS du namespace taskboard :
+#      kubectl create secret tls taskboard-tls -n taskboard \
+#        --cert=taskboard.crt --key=taskboard.key
+# c) Decommenter le bloc "tls" ci-dessous, puis : kubectl apply -k k8s/
+# d) Tester : https://taskboard.local (le navigateur affiche un avertissement
+#    car le certificat est auto-signe : c'est normal en local).
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+
+# --- Identite de l'objet (K8S-1) ---------------------------------------------
+metadata:
+  name: web
+  namespace: taskboard
+  labels:
+    app: taskboard
+    tier: web
+
+spec:
+  # --- Controleur utilise ----------------------------------------------------
+  # "nginx" = controleur installe par "minikube addons enable ingress".
+  ingressClassName: nginx
+
+  # --- Variante HTTPS (a decommenter apres creation du Secret taskboard-tls) -
+  # tls:
+  #   - hosts:
+  #       - taskboard.local
+  #     secretName: taskboard-tls
+
+  # --- Regles de routage -----------------------------------------------------
+  # Toute requete pour l'hote taskboard.local, quel que soit le chemin
+  # (/, /api/tasks, /healthz...), est envoyee au Service web sur le port 80,
+  # qui la transmet aux Pods web sur le port 3000. Pas de rewrite : les
+  # chemins arrivent intacts a l'application.
+  rules:
+    - host: taskboard.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80
