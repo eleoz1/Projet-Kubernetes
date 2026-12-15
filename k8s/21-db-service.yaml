@@ -1,0 +1,21 @@
+# Service "db" (DB-6) : point d'accès interne à la base.
+# Type ClusterIP : joignable uniquement depuis l'intérieur du cluster, via le nom DNS "db".
+# Il n'y a volontairement AUCUN NodePort : la base n'est jamais exposée à l'extérieur.
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: taskboard
+  labels:
+    app: taskboard
+    tier: db
+spec:
+  type: ClusterIP
+  # Cible les Pods de la base
+  selector:
+    app: taskboard
+    tier: db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
