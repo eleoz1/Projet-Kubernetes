@@ -1,0 +1,170 @@
+# =============================================================================
+# 30-web-deployment.yaml - Application web TaskBoard (Node.js)
+# Auteur : Rayan
+#
+# L'application web est un composant SANS ETAT : toutes les donnees sont dans
+# la base PostgreSQL. Ses Pods sont donc interchangeables -> on utilise un
+# Deployment (et jamais un Pod "nu", qui ne serait pas recree s'il meurt).
+#
+# Exigences couvertes :
+#   K8S-1 : namespace taskboard + labels app: taskboard / tier: web
+#   K8S-2 : Deployment avec 2 replicas
+#   K8S-3 : variables d'environnement issues de la ConfigMap web-config
+#           et du Secret db-credentials
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+
+# --- Identite de l'objet (K8S-1) ---------------------------------------------
+metadata:
+  name: web
+  namespace: taskboard
+  labels:
+    app: taskboard
+    tier: web
+
+spec:
+  # --- Nombre de Pods (K8S-2) ------------------------------------------------
+  # 2 replicas : si un Pod tombe, l'autre continue de repondre (scenario T5).
+  replicas: 2
+
+  # --- Selection des Pods geres par ce Deployment -----------------------------
+  # Doit correspondre exactement aux labels du template ci-dessous.
+  selector:
+    matchLabels:
+      app: taskboard
+      tier: web
+
+  # --- Strategie de mise a jour (scenario T9) ---------------------------------
+  # RollingUpdate : les Pods sont remplaces un par un.
+  #   maxSurge: 1        -> on cree 1 nouveau Pod en plus avant d'en retirer un
+  #   maxUnavailable: 0  -> on ne descend jamais sous 2 Pods disponibles
+  # => mise a jour 1.0.0 -> 1.1.0 sans interruption, et "kubectl rollout undo"
+  #    possible grace a l'historique des ReplicaSets.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  # --- Modele des Pods crees par le Deployment -------------------------------
+  template:
+    metadata:
+      # Ces labels sont utilises par le selector ci-dessus et par le
+      # Service web (31-web-service.yaml, selecteur tier: web).
+      labels:
+        app: taskboard
+        tier: web
+    spec:
+      containers:
+        - name: web
+          # --- Image ----------------------------------------------------------
+          # Image versionnee (jamais "latest"), construite en local puis
+          # chargee dans minikube :
+          #   docker build -t taskboard-web:1.0.0 ./app
+          #   minikube image load taskboard-web:1.0.0
+          # IfNotPresent : Kubernetes utilise l'image deja presente dans le
+          # noeud au lieu d'essayer de la telecharger sur un registre.
+          image: taskboard-web:1.0.0
+          imagePullPolicy: IfNotPresent
+
+          # --- Port ecoute par l'application (APP_PORT = 3000) ---------------
+          ports:
+            - name: http
+              containerPort: 3000
+
+          # --- Configuration non sensible (K8S-3) -----------------------------
+          # Toutes les cles de la ConfigMap web-config deviennent des variables
+          # d'environnement : APP_PORT, DB_HOST (= "db", nom du Service
+          # ClusterIP de la base, resolu par le DNS interne), DB_PORT,
+          # DB_NAME, DB_USER.
+          envFrom:
+            - configMapRef:
+                name: web-config
+
+          # --- Donnee sensible (K8S-3, SEC-1) ---------------------------------
+          # Le mot de passe vient UNIQUEMENT du Secret db-credentials : il
+          # n'apparait jamais dans ce fichier ni dans l'image Docker.
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: DB_PASSWORD
+
+          # --- Sonde de vivacite : livenessProbe (K8S-4) ----------------------
+          # Question posee : "le processus Node.js repond-il ?"
+          # /healthz renvoie 200 sans interroger la base. Si la sonde echoue
+          # 3 fois de suite, Kubernetes REDEMARRE le conteneur.
+          # Elle ne depend PAS de la base : si la base est coupee (scenario
+          # T6), les Pods web ne doivent pas redemarrer en boucle.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10  # laisse le temps a Node.js de demarrer
+            periodSeconds: 10        # une verification toutes les 10 s
+            timeoutSeconds: 2        # reponse attendue en moins de 2 s
+            failureThreshold: 3      # redemarrage apres ~30 s d'echecs
+
+          # --- Sonde de disponibilite : readinessProbe (K8S-4) ----------------
+          # Question posee : "le Pod peut-il servir des requetes ?"
+          # /readyz renvoie 200 si la base repond, 503 sinon. En cas d'echec,
+          # le Pod passe "non pret" (0/1) et est RETIRE du Service web, mais
+          # il n'est PAS redemarre. Il redevient pret des que la base revient
+          # (scenario T6). Elle sert aussi au rolling update (T9) : un nouveau
+          # Pod ne recoit du trafic qu'une fois pret.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5   # premiere verification apres 5 s
+            periodSeconds: 5         # verification frequente : retour rapide
+            timeoutSeconds: 2
+            failureThreshold: 3      # retire du Service apres ~15 s d'echecs
+            successThreshold: 1      # remis dans le Service des 1 succes
+
+          # --- Ressources CPU et memoire (K8S-5) ------------------------------
+          # requests = ce que le scheduler RESERVE sur le noeud pour placer le
+          #            Pod (garanti au conteneur).
+          # limits   = PLAFOND : au-dela de la limite CPU le conteneur est
+          #            ralenti (throttling) ; au-dela de la limite memoire il
+          #            est tue (OOMKilled) puis redemarre.
+          # Justification des valeurs :
+          #   - cpu 100m (0,1 coeur) : une API Express de gestion de taches
+          #     consomme tres peu au repos ; 2 replicas = 200m, ce qui tient
+          #     largement sur un noeud minikube (2 CPU par defaut).
+          #   - cpu 300m : marge x3 pour absorber les pics (demarrage de Node,
+          #     rafale de requetes) sans monopoliser le noeud.
+          #   - memoire 128Mi : un process Node.js + Express + client pg
+          #     occupe environ 50 a 80 Mi ; 128Mi laisse de la marge.
+          #   - memoire 256Mi : double de la request, protege le noeud en cas
+          #     de fuite memoire sans tuer le Pod lors d'un pic normal.
+          #   - La request CPU sert aussi de reference a l'HPA (K8S-9) :
+          #     70 % de 100m = mise a l'echelle au-dela de 70m en moyenne.
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "300m"
+              memory: "256Mi"
+
+          # --- Securite du conteneur : securityContext (SEC-2) ----------------
+          # Limite ce qu'un attaquant pourrait faire s'il prenait le controle
+          # de l'application.
+          securityContext:
+            # Refuse de demarrer le conteneur s'il devait tourner en root.
+            runAsNonRoot: true
+            # UID numerique de l'utilisateur "node" de l'image (uid 1000).
+            # Necessaire : l'image declare "USER node" (un nom), que le kubelet
+            # ne peut pas verifier ; avec un UID explicite, runAsNonRoot
+            # est verifiable et le Pod demarre.
+            runAsUser: 1000
+            # Interdit a un process de gagner plus de droits que son parent
+            # (bloque sudo, binaires setuid, etc.).
+            allowPrivilegeEscalation: false
+            # Retire toutes les capacites Linux (CAP_NET_RAW, CAP_CHOWN...) :
+            # une API web sur le port 3000 (> 1024) n'en a besoin d'aucune.
+            capabilities:
+              drop: ["ALL"]
