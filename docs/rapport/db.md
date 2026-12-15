@@ -74,4 +74,3 @@ Protections à prévoir en production :
   retapant la commande sur une seule ligne.
 - Erreur `Permission denied` lors d'un `git fetch`, puis merge resté en cours à cause de
   l'éditeur Vim. Résolu en terminant le merge avec `git commit`.
-- <à compléter avec vos autres difficultés réelles, puis supprimer cette ligne>
