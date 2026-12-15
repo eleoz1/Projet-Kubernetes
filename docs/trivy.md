@@ -1,8 +1,8 @@
 # Analyse de vulnérabilités de l'image (DOC-7)
 
 Image analysée : `taskboard-web:1.0.0` (base `node:20-alpine` : Node 20.20.2, Alpine 3.23.4).
-Outil : Trivy ..., commande : `trivy image --severity HIGH,CRITICAL taskboard-web:1.0.0`
-Date de l'analyse : ... (seules les gravités HIGH et CRITICAL sont comptées)
+Outil : Trivy (version non renseignée), commande : `trivy image --severity HIGH,CRITICAL taskboard-web:1.0.0`
+Date de l'analyse : non renseignée (seules les gravités HIGH et CRITICAL sont comptées)
 
 ## Résumé par gravité
 

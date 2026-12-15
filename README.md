@@ -43,7 +43,6 @@ Projet-Kubernetes/
 ```
 
 ## 3. Lancement local (Docker Compose)
-## 3. Lancement local (Docker Compose)
 
 Prérequis : Docker et Docker Compose.
 
@@ -256,7 +255,6 @@ Avant de supprimer un Pod (mise à jour progressive, réduction du nombre de ré
 Si l'arrêt bloque, une sortie forcée (code 1) a lieu au bout de 10 s, avant les 30 s par défaut après lesquelles Kubernetes envoie `SIGKILL`.
 
 ## 8. Docker (Léo)
-## 8. Docker (Léo)
 
 ### Build de l'image versionnée
 ```bash
@@ -365,3 +363,12 @@ Le Service `db` est de type `ClusterIP`, sans NodePort. La NetworkPolicy
 Détails et justifications : `docs/rapport/k8s-web.md`.
 
 ## 11. Répartition du travail
+
+Chaque membre a travaillé sur sa propre branche et n'a modifié que ses propres fichiers, ce qui a évité les conflits. Les noms partagés (variables d'environnement, table `tasks`, namespace `taskboard`, ConfigMap `web-config`, Secret `db-credentials`, Services `db` et `web`, labels) ont été fixés dès le départ dans un contrat commun. Les branches ont été fusionnées dans `main` par pull request, dans l'ordre des dépendances : `feat/app`, puis `feat/docker`, `feat/db` et `feat/k8s-web`.
+
+| Membre | Branche | Responsabilités | Fichiers |
+|---|---|---|---|
+| **Adam** | `feat/app` | Application Node.js/Express (API, page d'accueil, sondes `/healthz` et `/readyz`, arrêt propre), tests en local, squelette du README, schéma d'architecture, assemblage du rapport | `app/server.js`, `app/db.js`, `app/package.json`, `app/package-lock.json`, README (squelette, sections 7 et 11), `docs/architecture.mmd`, `docs/architecture.png`, `docs/rapport/app.md`, `docs/rapport.pdf` |
+| **Léo** | `feat/docker` | Image Docker (multi-étapes, non-root), lancement local avec Docker Compose, analyse de vulnérabilités avec Trivy | `app/Dockerfile`, `app/.dockerignore`, `compose.yaml`, `.env.example`, README (sections 3 et 8), `docs/trivy.md`, `docs/rapport/docker.md` |
+| **Soubikcha** | `feat/db` | Base PostgreSQL sur Kubernetes (StatefulSet, PVC, initialisation, Service ClusterIP, NetworkPolicy), namespace, ConfigMap, modèle du Secret, Kustomize | `scripts/init.sql`, `k8s/00-namespace.yaml`, `k8s/10-configmap.yaml`, `k8s/11-secret.example.yaml`, `k8s/12-db-init-configmap.yaml`, `k8s/20-db-statefulset.yaml`, `k8s/21-db-service.yaml`, `k8s/22-db-networkpolicy.yaml`, `k8s/kustomization.yaml`, README (section 9), `docs/rapport/db.md` |
+| **Rayan** | `feat/k8s-web` | Déploiement web sur Kubernetes (Deployment, sondes, ressources, securityContext, Service NodePort, Ingress, HPA), recette des scénarios T1 à T9 | `k8s/30-web-deployment.yaml`, `k8s/31-web-service.yaml`, `k8s/40-ingress.yaml`, `k8s/50-web-hpa.yaml`, README (sections 1, 2, 4, 5, 6 et 10), `docs/captures/`, `docs/rapport/k8s-web.md` |
