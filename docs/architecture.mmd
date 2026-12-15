@@ -1,0 +1,73 @@
+---
+config:
+  flowchart:
+    wrappingWidth: 320
+---
+%% Schéma d'architecture TaskBoard (source Mermaid).
+%% Régénérer le PNG depuis la racine du dépôt :
+%%   npx -y @mermaid-js/mermaid-cli -i docs/architecture.mmd -o docs/architecture.png -s 3 -b white
+flowchart TB
+    nav["🖥️ Navigateur du poste hôte<br/>http://&lt;IP du nœud&gt;:30080<br/>ou http://taskboard.local"]
+
+    subgraph cluster["Cluster Kubernetes"]
+        direction TB
+        np(["NodePort 30080<br/>(sur chaque nœud)"])
+        ing(["Ingress taskboard.local<br/>(bonus, classe nginx)"])
+
+        subgraph ns["Namespace taskboard"]
+            direction TB
+            svcweb{{"Service web<br/>type NodePort<br/>port 80 → targetPort 3000"}}
+
+            subgraph depweb["Deployment web — 2 réplicas<br/>image taskboard-web:1.0.0"]
+                direction LR
+                web1["Pod web (réplica)<br/>Node.js / Express :3000<br/>liveness /healthz<br/>readiness /readyz"]
+                web2["Pod web (réplica)<br/>Node.js / Express :3000<br/>liveness /healthz<br/>readiness /readyz"]
+            end
+
+            cmweb[/"ConfigMap web-config<br/>APP_PORT, DB_HOST=db,<br/>DB_PORT, DB_NAME, DB_USER"/]
+            secret[/"Secret db-credentials<br/>DB_PASSWORD<br/>(créé à la main, jamais commité)"/]
+
+            svcdb{{"Service db<br/>type ClusterIP<br/>port 5432"}}
+
+            subgraph stsdb["StatefulSet db — 1 réplica"]
+                db0[("Pod db-0<br/>postgres:16-alpine :5432")]
+            end
+
+            pvc[("PVC db-data — 1Gi<br/>(db-data-db-0)<br/>/var/lib/postgresql/data")]
+            cminit[/"ConfigMap db-init<br/>init.sql (table tasks)<br/>/docker-entrypoint-initdb.d"/]
+        end
+    end
+
+    nav -- "HTTP" --> np
+    nav -. "HTTP (option)" .-> ing
+    np --> svcweb
+    ing -.-> svcweb
+    svcweb --> web1
+    svcweb --> web2
+
+    cmweb -. "envFrom" .-> depweb
+    secret -. "env DB_PASSWORD" .-> depweb
+    secret -. "env POSTGRES_PASSWORD" .-> stsdb
+    cmweb -. "env DB_NAME, DB_USER" .-> stsdb
+
+    web1 -- "db:5432<br/>(DNS interne)" --> svcdb
+    web2 -- "db:5432<br/>(DNS interne)" --> svcdb
+    svcdb --> db0
+    db0 --- pvc
+    cminit -. "volume (1er démarrage)" .-> db0
+
+    classDef ext fill:#ffffff,stroke:#555,stroke-width:1px,color:#111
+    classDef entree fill:#fff4d6,stroke:#c98a00,color:#111
+    classDef svc fill:#e3f0ff,stroke:#2f6fb5,color:#111
+    classDef pod fill:#e8f7ec,stroke:#2e8b57,color:#111
+    classDef conf fill:#f3e8ff,stroke:#7b4bb7,color:#111
+    classDef sec fill:#ffe6e6,stroke:#c0392b,color:#111
+    classDef stock fill:#eeeeee,stroke:#555,color:#111
+
+    class nav ext
+    class np,ing entree
+    class svcweb,svcdb svc
+    class web1,web2,db0 pod
+    class cmweb,cminit conf
+    class secret sec
+    class pvc stock
