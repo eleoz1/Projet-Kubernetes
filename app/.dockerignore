@@ -1,0 +1,19 @@
+# Fichiers exclus du contexte de build Docker (DOC-4).
+# Objectif : image légère, build reproductible et aucun secret copié dans l'image.
+
+# Dépendances locales : elles sont réinstallées proprement dans l'image (npm ci)
+node_modules
+npm-debug.log
+
+# Historique et configuration Git
+.git
+.gitignore
+
+# Variables d'environnement et secrets : ne jamais les copier dans l'image
+.env
+.env.*
+
+# Fichiers inutiles à l'exécution
+Dockerfile
+.dockerignore
+*.md
