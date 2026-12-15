@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: taskboard
+      POSTGRES_USER: taskboard
+      # Le mot de passe vient du fichier .env (non commité)
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD manquant, copiez .env.example en .env}
+    volumes:
+      # Volume nommé : les données survivent à "docker compose down"
+      - db-data:/var/lib/postgresql/data
+      # Script de création du schéma, exécuté au premier démarrage uniquement
+      - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taskboard -d taskboard"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build: ./app
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: taskboard
+      DB_USER: taskboard
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD manquant, copiez .env.example en .env}
+      APP_PORT: "3000"
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:
