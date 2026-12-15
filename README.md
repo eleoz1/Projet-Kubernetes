@@ -99,6 +99,28 @@ Ajouter `127.0.0.1 taskboard.local` dans `C:\Windows\System32\drivers\etc\hosts`
 
 ## 5. Scénarios de validation T1 à T9
 
+Commandes à lancer dans PowerShell, depuis la racine du dépôt, après le déploiement de la section 4.
+Sous PowerShell 5.1, utiliser `curl.exe` (et non `curl`, qui est un alias d'Invoke-WebRequest).
+Les captures d'écran de chaque scénario sont dans `docs/captures/` (`T1.png` à `T9.png`).
+
+Récupérer d'abord l'adresse de l'application (laisser cette fenêtre ouverte avec le driver Docker) :
+```
+minikube service web -n taskboard --url
+```
+Dans les commandes ci-dessous, `<URL>` désigne l'adresse affichée (par exemple `http://127.0.0.1:54321`).
+
+| # | Scénario | Commande exacte | Résultat attendu | Résultat obtenu |
+|---|---|---|---|---|
+| T1 | Déploiement complet | `kubectl apply -k k8s/` puis `kubectl get all -n taskboard` | Pods `web` (x2) et `db-0` en `Running` et `1/1` en moins de 2 minutes | _à compléter après la recette_ |
+| T2 | Accès externe | `minikube service web -n taskboard` | L'application s'ouvre dans le navigateur et la liste des tâches s'affiche | _à compléter_ |
+| T3 | Écriture et lecture | `curl.exe -X POST <URL>/api/tasks -H "Content-Type: application/json" -d '{\"titre\":\"Tache 1\"}'` (3 fois, titres 1 à 3), puis `curl.exe <URL>/api/tasks` | Les 3 tâches sont listées, aussi après un rafraîchissement de la page | _à compléter_ |
+| T4 | Persistance | `kubectl delete pod db-0 -n taskboard`, `kubectl get pods -n taskboard -w`, puis `curl.exe <URL>/api/tasks` | `db-0` est recréé (même PVC `db-data-db-0`) et les 3 tâches sont toujours là | _à compléter_ |
+| T5 | Auto-réparation | `kubectl get pods -n taskboard -l tier=web` puis `kubectl delete pod <nom-d-un-pod-web> -n taskboard` et `kubectl get pods -n taskboard -w` | Un nouveau Pod web remplace l'ancien ; l'application répond pendant ce temps (le 2e réplica sert les requêtes) | _à compléter_ |
+| T6 | Readiness | `kubectl scale statefulset db --replicas=0 -n taskboard`, `kubectl get pods -n taskboard -w`, puis `kubectl scale statefulset db --replicas=1 -n taskboard` | Les Pods web passent `0/1` (non prêts) sans redémarrer (colonne RESTARTS inchangée), puis redeviennent `1/1` quand la base revient | _à compléter_ |
+| T7 | Isolation de la base | `kubectl get svc -n taskboard` | Service `db` de type `ClusterIP` sans NodePort ; seul `web` est en `NodePort` (`80:30080`) | _à compléter_ |
+| T8 | Secrets | `git grep -n -i "password"` puis `docker history --no-trunc taskboard-web:1.0.0 \| findstr /i password` | Aucun mot de passe en clair : seulement le nom de variable `DB_PASSWORD` et le modèle `<mot_de_passe_choisi>` ; rien dans `docker history` | _à compléter_ |
+| T9 | Mise à jour et retour arrière | `docker build -t taskboard-web:1.1.0 ./app`, `minikube image load taskboard-web:1.1.0`, `kubectl set image deployment/web web=taskboard-web:1.1.0 -n taskboard`, `kubectl rollout status deployment/web -n taskboard`, puis `kubectl rollout undo deployment/web -n taskboard` et `kubectl rollout history deployment/web -n taskboard` | Remplacement des Pods un par un (maxUnavailable 0, maxSurge 1) sans interruption ; `rollout undo` revient à 1.0.0 | _à compléter_ |
+
 ## 6. Nettoyage
 
 Supprimer l'application (namespace et tous ses objets, y compris le Secret et le volume de la base) :
@@ -126,5 +148,27 @@ Si l'Ingress a été utilisé : retirer la ligne `taskboard.local` du fichier ho
 ## 9. Base de données (Soubikcha)
 
 ## 10. Déploiement web et sécurité (Rayan)
+
+**Fichiers** : `k8s/30-web-deployment.yaml`, `k8s/31-web-service.yaml`, `k8s/40-ingress.yaml`, `k8s/50-web-hpa.yaml`, `docs/captures/`, `docs/rapport/k8s-web.md`.
+
+| Exigence | Où | Ce qui est fait |
+|---|---|---|
+| K8S-1 | tous mes manifestes | Namespace `taskboard`, labels `app: taskboard` et `tier: web` |
+| K8S-2 | `30-web-deployment.yaml` | Deployment `web`, 2 réplicas, RollingUpdate `maxUnavailable: 0` / `maxSurge: 1` |
+| K8S-3 | `30-web-deployment.yaml` | `envFrom` ConfigMap `web-config` (DB_HOST=db) et `DB_PASSWORD` via `secretKeyRef` du Secret `db-credentials` |
+| K8S-4 | `30-web-deployment.yaml` | livenessProbe `/healthz` (sans la base) et readinessProbe `/readyz` (avec la base) |
+| K8S-5 | `30-web-deployment.yaml` | requests 100m / 128Mi, limits 300m / 256Mi, justifiés en commentaire |
+| K8S-6 | `31-web-service.yaml` | Service `web` NodePort : 80 vers 3000, nodePort 30080, sélecteur `tier: web` |
+| SEC-2 | `30-web-deployment.yaml` | `runAsNonRoot: true`, `runAsUser: 1000`, `allowPrivilegeEscalation: false`, `capabilities.drop: ALL` |
+| K8S-8 (bonus) | `40-ingress.yaml` | Ingress NGINX `taskboard.local` vers `web:80`, variante HTTPS avec Secret TLS auto-signé |
+| K8S-9 (bonus) | `50-web-hpa.yaml` | HPA `autoscaling/v2`, 2 à 5 réplicas, cible CPU 70 % (nécessite `minikube addons enable metrics-server`) |
+
+**Points clés pour la démonstration**
+- La liveness ne dépend pas de la base : quand la base est coupée (T6), les Pods web deviennent seulement non prêts et ne redémarrent pas en boucle.
+- La readiness retire du Service un Pod qui ne peut pas joindre la base, et retient le trafic vers un nouveau Pod tant qu'il n'est pas prêt (rolling update T9).
+- `runAsUser: 1000` est nécessaire : l'image déclare `USER node` (un nom), que Kubernetes ne peut pas vérifier avec `runAsNonRoot` seul.
+- Vérifier l'HPA : `kubectl get hpa -n taskboard` (la cible doit afficher un pourcentage, pas `<unknown>`).
+
+Détails et justifications : `docs/rapport/k8s-web.md`.
 
 ## 11. Répartition du travail
