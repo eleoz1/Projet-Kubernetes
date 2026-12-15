@@ -8,12 +8,11 @@ Le déploiement a été testé sur un cluster local **minikube** (driver Docker)
 
 | Outil | Commande de vérification | Version utilisée |
 |---|---|---|
-| Docker | `docker version` | _à compléter_ |
-| minikube | `minikube version` | _à compléter_ |
-| kubectl | `kubectl version` | _à compléter (client et serveur)_ |
-| Git | `git --version` | _à compléter_ |
+| Docker | `docker version` | 28.4.0 (Docker Desktop 4.46.0) |
+| minikube | `minikube version` | v1.39.0 (Kubernetes v1.37.0, driver docker, CNI Calico) |
+| kubectl | `minikube kubectl -- version` | client et serveur v1.37.0 |
 
-- kubectl doit être dans la même version mineure que le cluster (à une version près).
+- kubectl doit être dans la même version mineure que le cluster (à une version près). Le kubectl fourni avec Docker Desktop (1.32) est trop ancien pour Kubernetes 1.37 : utiliser celui de minikube, par exemple dans PowerShell avec `function kubectl { minikube kubectl -- @args }`.
 - Ressources conseillées pour minikube : 2 CPU et 4 Go de RAM.
 - Bonus Ingress (K8S-8) : `minikube addons enable ingress`.
 - Bonus HPA (K8S-9) : `minikube addons enable metrics-server`.
@@ -116,7 +115,7 @@ Ajouter `127.0.0.1 taskboard.local` dans `C:\Windows\System32\drivers\etc\hosts`
 
 Commandes à lancer dans PowerShell, depuis la racine du dépôt, après le déploiement de la section 4.
 Sous PowerShell 5.1, utiliser `curl.exe` (et non `curl`, qui est un alias d'Invoke-WebRequest).
-Les captures d'écran de chaque scénario sont dans `docs/captures/` (`T1.png` à `T9.png`).
+Les captures de chaque scénario sont dans `docs/captures/` (`T1.png` à `T9.png`, plus `bonus-hpa-ingress-networkpolicy.png`). T2 est une capture d'écran du navigateur ; les autres sont des images de la sortie réelle des commandes. Recette réalisée le 15/12/2026 sur un cluster vierge (`minikube delete` puis `minikube start --driver=docker --cni=calico`), à partir de `main`.
 
 Récupérer d'abord l'adresse de l'application (laisser cette fenêtre ouverte avec le driver Docker) :
 ```
@@ -126,15 +125,15 @@ Dans les commandes ci-dessous, `<URL>` désigne l'adresse affichée (par exemple
 
 | # | Scénario | Commande exacte | Résultat attendu | Résultat obtenu |
 |---|---|---|---|---|
-| T1 | Déploiement complet | `kubectl apply -k k8s/` puis `kubectl get all -n taskboard` | Pods `web` (x2) et `db-0` en `Running` et `1/1` en moins de 2 minutes | _à compléter après la recette_ |
-| T2 | Accès externe | `minikube service web -n taskboard` | L'application s'ouvre dans le navigateur et la liste des tâches s'affiche | _à compléter_ |
-| T3 | Écriture et lecture | `curl.exe -X POST <URL>/api/tasks -H "Content-Type: application/json" -d '{\"titre\":\"Tache 1\"}'` (3 fois, titres 1 à 3), puis `curl.exe <URL>/api/tasks` | Les 3 tâches sont listées, aussi après un rafraîchissement de la page | _à compléter_ |
-| T4 | Persistance | `kubectl delete pod db-0 -n taskboard`, `kubectl get pods -n taskboard -w`, puis `curl.exe <URL>/api/tasks` | `db-0` est recréé (même PVC `db-data-db-0`) et les 3 tâches sont toujours là | _à compléter_ |
-| T5 | Auto-réparation | `kubectl get pods -n taskboard -l tier=web` puis `kubectl delete pod <nom-d-un-pod-web> -n taskboard` et `kubectl get pods -n taskboard -w` | Un nouveau Pod web remplace l'ancien ; l'application répond pendant ce temps (le 2e réplica sert les requêtes) | _à compléter_ |
-| T6 | Readiness | `kubectl scale statefulset db --replicas=0 -n taskboard`, `kubectl get pods -n taskboard -w`, puis `kubectl scale statefulset db --replicas=1 -n taskboard` | Les Pods web passent `0/1` (non prêts) sans redémarrer (colonne RESTARTS inchangée), puis redeviennent `1/1` quand la base revient | _à compléter_ |
-| T7 | Isolation de la base | `kubectl get svc -n taskboard` | Service `db` de type `ClusterIP` sans NodePort ; seul `web` est en `NodePort` (`80:30080`) | _à compléter_ |
-| T8 | Secrets | `git grep -n -i "password"` puis `docker history --no-trunc taskboard-web:1.0.0 \| findstr /i password` | Aucun mot de passe en clair : seulement le nom de variable `DB_PASSWORD` et le modèle `<mot_de_passe_choisi>` ; rien dans `docker history` | _à compléter_ |
-| T9 | Mise à jour et retour arrière | `docker build -t taskboard-web:1.1.0 ./app`, `minikube image load taskboard-web:1.1.0`, `kubectl set image deployment/web web=taskboard-web:1.1.0 -n taskboard`, `kubectl rollout status deployment/web -n taskboard`, puis `kubectl rollout undo deployment/web -n taskboard` et `kubectl rollout history deployment/web -n taskboard` | Remplacement des Pods un par un (maxUnavailable 0, maxSurge 1) sans interruption ; `rollout undo` revient à 1.0.0 | _à compléter_ |
+| T1 | Déploiement complet | `kubectl apply -k k8s/` puis `kubectl get all -n taskboard` | Pods `web` (x2) et `db-0` en `Running` et `1/1` en moins de 2 minutes | OK : tous les Pods (`web` x2, `db-0`) `Running` et `1/1` en 24 s |
+| T2 | Accès externe | `minikube service web -n taskboard` | L'application s'ouvre dans le navigateur et la liste des tâches s'affiche | OK : TaskBoard s'ouvre (http://127.0.0.1:50277), liste des tâches affichée, nom du Pod visible |
+| T3 | Écriture et lecture | `curl.exe -X POST <URL>/api/tasks -H "Content-Type: application/json" -d '{\"titre\":\"Tache 1\"}'` (3 fois, titres 1 à 3), puis `curl.exe <URL>/api/tasks` | Les 3 tâches sont listées, aussi après un rafraîchissement de la page | OK : 3 tâches créées (id 4 à 6) et relues avec les 3 tâches d'exemple |
+| T4 | Persistance | `kubectl delete pod db-0 -n taskboard`, `kubectl get pods -n taskboard -w`, puis `curl.exe <URL>/api/tasks` | `db-0` est recréé (même PVC `db-data-db-0`) et les 3 tâches sont toujours là | OK : `db-0` recréé en 17 s, même PVC `db-data-db-0` (1Gi, Bound), les 6 tâches toujours présentes |
+| T5 | Auto-réparation | `kubectl get pods -n taskboard -l tier=web` puis `kubectl delete pod <nom-d-un-pod-web> -n taskboard` et `kubectl get pods -n taskboard -w` | Un nouveau Pod web remplace l'ancien ; l'application répond pendant ce temps (le 2e réplica sert les requêtes) | OK : nouveau Pod `web` en remplacement ; 20 requêtes pendant le remplacement, 0 échec |
+| T6 | Readiness | `kubectl scale statefulset db --replicas=0 -n taskboard`, `kubectl get pods -n taskboard -w`, puis `kubectl scale statefulset db --replicas=1 -n taskboard` | Les Pods web passent `0/1` (non prêts) sans redémarrer (colonne RESTARTS inchangée), puis redeviennent `1/1` quand la base revient | OK : Pods web à `0/1` sans redémarrage (RESTARTS 0), de nouveau `1/1` au retour de la base |
+| T7 | Isolation de la base | `kubectl get svc -n taskboard` | Service `db` de type `ClusterIP` sans NodePort ; seul `web` est en `NodePort` (`80:30080`) | OK : `db` en `ClusterIP` (5432/TCP), seul `web` en `NodePort` (80:30080/TCP) |
+| T8 | Secrets | `git grep -n -i "password"` puis `docker history --no-trunc taskboard-web:1.0.0 \| findstr /i password` | Aucun mot de passe en clair : seulement le nom de variable `DB_PASSWORD` et le modèle `<mot_de_passe_choisi>` ; rien dans `docker history` | OK : seulement des noms de variables et des modèles (`changeme`, `<mot_de_passe_choisi>`) ; vrai mot de passe absent du dépôt et de l'image ; rien dans `docker history` |
+| T9 | Mise à jour et retour arrière | `docker build -t taskboard-web:1.1.0 ./app`, `minikube image load taskboard-web:1.1.0`, `kubectl set image deployment/web web=taskboard-web:1.1.0 -n taskboard`, `kubectl rollout status deployment/web -n taskboard`, puis `kubectl rollout undo deployment/web -n taskboard` et `kubectl rollout history deployment/web -n taskboard` | Remplacement des Pods un par un (maxUnavailable 0, maxSurge 1) sans interruption ; `rollout undo` revient à 1.0.0 | OK : passage en 1.1.0 Pod par Pod, 60 requêtes pendant la mise à jour, 0 échec ; `rollout undo` revient en 1.0.0 |
 
 ## 6. Nettoyage
 
