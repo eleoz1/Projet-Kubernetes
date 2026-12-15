@@ -1,0 +1,34 @@
+# NetworkPolicy (bonus SEC-3) : seuls les Pods "tier: web" peuvent joindre la base.
+# Tout autre trafic entrant vers les Pods "tier: db" est refusé.
+#
+# ATTENTION : une NetworkPolicy n'est appliquée que si le plugin réseau (CNI) la gère.
+# Avec minikube, il faut démarrer le cluster ainsi :
+#   minikube start --cni=calico
+# Sans cela, l'objet est accepté par Kubernetes mais n'a aucun effet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-allow-web-only
+  namespace: taskboard
+  labels:
+    app: taskboard
+    tier: db
+spec:
+  # Pods protégés : ceux de la base
+  podSelector:
+    matchLabels:
+      app: taskboard
+      tier: db
+  # On ne restreint que le trafic entrant
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        # Seuls les Pods de l'application web sont autorisés
+        - podSelector:
+            matchLabels:
+              tier: web
+      ports:
+        # Uniquement le port PostgreSQL
+        - protocol: TCP
+          port: 5432

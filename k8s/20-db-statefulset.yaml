@@ -1,0 +1,117 @@
+# StatefulSet "db" (DB-1 à DB-4, DB-7) : base PostgreSQL 16, composant avec état.
+# Un StatefulSet donne une identité stable au Pod (db-0) et rattache toujours
+# le même volume à ce Pod, même après sa recréation.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: taskboard
+  labels:
+    app: taskboard
+    tier: db
+spec:
+  # Service qui fournit le nom DNS stable du Pod (voir 21-db-service.yaml)
+  serviceName: db
+  # Une seule base : pas de réplication à configurer
+  replicas: 1
+  # Sélectionne les Pods gérés par ce StatefulSet
+  selector:
+    matchLabels:
+      app: taskboard
+      tier: db
+  template:
+    metadata:
+      labels:
+        app: taskboard
+        tier: db
+    spec:
+      containers:
+        - name: postgres
+          # Image officielle, version précise (pas de tag latest)
+          image: postgres:16-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+
+          # --- Variables d'environnement lues par l'image officielle ---
+          env:
+            # Nom de la base : depuis la ConfigMap web-config
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: web-config
+                  key: DB_NAME
+            # Utilisateur : depuis la ConfigMap web-config
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: web-config
+                  key: DB_USER
+            # Mot de passe : depuis le Secret db-credentials (créé à la main, jamais commité)
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: DB_PASSWORD
+            # Sous-dossier des données : évite l'erreur "lost+found" quand le volume
+            # est monté directement sur /var/lib/postgresql/data
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+
+          # --- Volumes montés dans le conteneur ---
+          volumeMounts:
+            # Données persistantes de PostgreSQL (PVC créé par volumeClaimTemplates)
+            - name: db-data
+              mountPath: /var/lib/postgresql/data
+            # Script SQL d'initialisation (ConfigMap db-init), en lecture seule
+            - name: db-init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+
+          # --- Sondes de santé (DB-7) ---
+          # readinessProbe : le Pod ne reçoit du trafic que si la base accepte les connexions
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "taskboard"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          # livenessProbe : le conteneur est redémarré si la base ne répond plus
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "taskboard"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+
+          # --- Ressources (requests = minimum garanti, limits = maximum autorisé) ---
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+      volumes:
+        # Source du volume db-init : la ConfigMap du même nom
+        - name: db-init
+          configMap:
+            name: db-init
+
+  # --- Stockage persistant (DB-4) ---
+  # Kubernetes crée automatiquement un PVC "db-data-db-0" de 1 Gi pour le Pod db-0.
+  # Il survit à la suppression du Pod : c'est ce qui garantit la persistance.
+  volumeClaimTemplates:
+    - metadata:
+        name: db-data
+        labels:
+          app: taskboard
+          tier: db
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
