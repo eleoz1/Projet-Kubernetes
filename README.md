@@ -64,9 +64,9 @@ Prérequis : Docker et Docker Compose.
 
 Toutes les commandes se lancent depuis la racine du dépôt cloné.
 
-**1. Démarrer le cluster**
+**1. Démarrer le cluster** (avec le plugin réseau Calico, nécessaire pour que la NetworkPolicy de la base `22-db-networkpolicy.yaml` soit appliquée)
 ```
-minikube start
+minikube start --cni=calico
 kubectl get nodes        # le nœud doit être Ready
 ```
 
